@@ -8,6 +8,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Changed
+- **hpa**: Implementação de políticas de amortecimento (`behavior`) com `stabilizationWindowSeconds: 60` no scale-up e `300s` no scale-down, com ajuste do target de utilização de CPU para 80%, eliminando flapping decorrente de oscilações transitórias de probes e telemetria.
 - **k8s**: Migração de todos os manifestos Kubernetes (`deployment-api`, `deployment-worker`, `service`, `hpa`, `serviceaccount`, `podmonitoring`) do namespace `default` para o namespace isolado `apps`.
 - **telemetry**: Atualização dos endpoints de telemetria para FQDNs entre namespaces (`otel-collector.observability:4318` e `pyroscope.observability:4040`).
 - **ci/cd**: Alinhamento do workflow `.github/workflows/deploy.yml` para deployment direcionado no namespace `apps` com criação declarativa e idempotente.
