@@ -7,6 +7,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
 ### Security
 - **ci/cd**: Remoção de `PROJECT_ID`, `WIF_PROVIDER` (com Project Number) e `DEPLOY_SA` hardcoded em `.github/workflows/deploy.yml` e `k8s/serviceaccount.yaml`, passando a consumir GitHub Secrets (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`) e substituição de `PROJECT_ID_PLACEHOLDER` durante o deploy.
 

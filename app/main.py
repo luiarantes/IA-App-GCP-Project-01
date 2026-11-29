@@ -99,7 +99,7 @@ if PYROSCOPE_SERVER_ADDRESS:
 HTTPXClientInstrumentor().instrument()
 
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "1.0.0"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 app = FastAPI(title="BuscaCEP", version=APP_VERSION)
