@@ -7,6 +7,21 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Security
+- **ci/cd**: Remoção de `PROJECT_ID`, `WIF_PROVIDER` (com Project Number) e `DEPLOY_SA` hardcoded em `.github/workflows/deploy.yml` e `k8s/serviceaccount.yaml`, passando a consumir GitHub Secrets (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`) e substituição de `PROJECT_ID_PLACEHOLDER` durante o deploy.
+
+### Fixed
+- **worker**: Substituição do `message.ack()` incondicional no bloco `finally` por `ack()` apenas em sucesso e `nack()` em exceções, habilitando retries reais e encaminhamento à Dead Letter Queue (`cep-consultado-dlq`).
+- **worker**: Vinculação da readiness probe (`/readyz`) ao estado ativo do subscriber Pub/Sub (retornando HTTP 503 antes da inicialização ou após queda do stream).
+- **api**: Correção de duplicação de logs OTLP removendo handlers redundantes em loggers filhos propagados ao root logger.
+- **api**: Normalização de rotas não casadas (`404`) como `path="__unmatched__"` nas métricas Prometheus para prevenir explosão de cardinalidade.
+- **telemetry**: Habilitação de dual-export simultâneo de traces (OTLP Collector + Google Cloud Trace no GCP) na API e no Worker.
+- **k8s**: Adição de `startupProbe` nos deployments da API e do Worker e ajuste de recursos do Worker (`128Mi/256Mi`) compatível com OpenTelemetry e Pyroscope.
+- **ci/cd**: Inclusão da checagem estática `mypy .` e execução completa dos testes unitários (`pytest -m "not integration"`) no workflow `.github/workflows/deploy.yml`.
+
+### Added
+- **tests**: Adição de testes unitários para o Worker (`tests/test_worker.py` cobrindo `ack`, `nack` para DLQ e probes `/healthz`/`/readyz`) e validação de normalização de cardinalidade em `tests/test_api.py`.
+
 ### Changed
 - **hpa**: Implementação de políticas de amortecimento (`behavior`) com `stabilizationWindowSeconds: 60` no scale-up e `300s` no scale-down, com ajuste do target de utilização de CPU para 80%, eliminando flapping decorrente de oscilações transitórias de probes e telemetria.
 - **k8s**: Migração de todos os manifestos Kubernetes (`deployment-api`, `deployment-worker`, `service`, `hpa`, `serviceaccount`, `podmonitoring`) do namespace `default` para o namespace isolado `apps`.
