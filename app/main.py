@@ -37,7 +37,8 @@ if OTEL_EXPORTER_OTLP_ENDPOINT:
                 headers[k.strip()] = v.strip()
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=OTEL_EXPORTER_OTLP_ENDPOINT, headers=headers)))
     logger.info("Tracing OTel habilitado via OTLP: %s", OTEL_EXPORTER_OTLP_ENDPOINT)
-elif ENABLE_CLOUD_TRACE and PROJECT_ID not in ("aiops-local", "buscacep-local", ""):
+
+if ENABLE_CLOUD_TRACE and PROJECT_ID not in ("aiops-local", "buscacep-local", "PROJECT_ID_PLACEHOLDER", ""):
     try:
         from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
 
@@ -70,10 +71,11 @@ if OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
             BatchLogRecordProcessor(OTLPLogExporter(endpoint=OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, headers=log_headers))
         )
         handler = LoggingHandler(level=logging.INFO, logger_provider=logger_provider)
-        for log_name in ("", "uvicorn", "uvicorn.access", "uvicorn.error", "buscacep-api"):
-            lg = logging.getLogger(log_name)
-            lg.addHandler(handler)
-            lg.setLevel(logging.INFO)
+        root_logger = logging.getLogger()
+        root_logger.addHandler(handler)
+        root_logger.setLevel(logging.INFO)
+        for log_name in ("uvicorn", "uvicorn.access", "uvicorn.error", "buscacep-api"):
+            logging.getLogger(log_name).setLevel(logging.INFO)
         logger.info("Logging OTel habilitado via OTLP: %s", OTEL_EXPORTER_OTLP_LOGS_ENDPOINT)
 
     except Exception as exc:
@@ -97,7 +99,7 @@ if PYROSCOPE_SERVER_ADDRESS:
 HTTPXClientInstrumentor().instrument()
 
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.5.0"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 app = FastAPI(title="BuscaCEP", version=APP_VERSION)
@@ -121,8 +123,8 @@ async def coletar_metricas(request: Request, call_next):
     inicio = time.perf_counter()
     resposta = await call_next(request)
     rota = request.scope.get("route")
-    # Usa o template da rota (ex: /api/cep/{cep}) para não explodir a cardinalidade.
-    caminho = rota.path if rota else request.url.path
+    # Usa o template da rota (ex: /api/cep/{cep}) ou "__unmatched__" em 404 para evitar explosão de cardinalidade.
+    caminho = rota.path if rota else "__unmatched__"
     HTTP_REQUESTS.labels(request.method, caminho, resposta.status_code).inc()
     HTTP_LATENCY.labels(request.method, caminho).observe(time.perf_counter() - inicio)
     return resposta

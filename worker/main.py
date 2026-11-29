@@ -57,7 +57,8 @@ if OTEL_EXPORTER_OTLP_ENDPOINT:
                 headers[k.strip()] = v.strip()
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=OTEL_EXPORTER_OTLP_ENDPOINT, headers=headers)))
     logger.info("Tracing OTel habilitado via OTLP: %s", OTEL_EXPORTER_OTLP_ENDPOINT)
-elif ENABLE_CLOUD_TRACE and PROJECT_ID not in ("aiops-local", "buscacep-local", ""):
+
+if ENABLE_CLOUD_TRACE and PROJECT_ID not in ("aiops-local", "buscacep-local", "PROJECT_ID_PLACEHOLDER", ""):
     try:
         from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
 
@@ -167,26 +168,37 @@ def _processar(message) -> None:
             else:
                 logger.info("trace_id=%s CEP não encontrado no worker | cep=%-9s ts=%s", trace_id, cep, ts)
 
-
+            message.ack()
         except Exception as exc:
             logger.error("Erro ao processar mensagem (id=%s): %s", message.message_id, exc)
             span.record_exception(exc)
-        finally:
-            # Ack sempre — em cenários de falha real, comentar esta linha para
-            # que as mensagens acumulem na fila e o agente AIOps detecte o backlog.
-            message.ack()
+            # Nack devolve a mensagem para retry até max_delivery_attempts e encaminhamento à DLQ.
+            message.nack()
 
+
+_subscriber_ready = threading.Event()
 
 
 class _HealthHandler(BaseHTTPRequestHandler):
     """Handler HTTP mínimo para liveness e readiness probes do GKE."""
 
     def do_GET(self) -> None:
-        if self.path in ("/healthz", "/readyz"):
+        if self.path == "/healthz":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(b'{"status":"ok"}')
+        elif self.path == "/readyz":
+            if _subscriber_ready.is_set():
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"status":"ready"}')
+            else:
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"status":"not_ready"}')
         else:
             self.send_response(404)
             self.end_headers()
@@ -234,15 +246,21 @@ def main() -> None:
     logger.info("Worker pronto. Consumindo mensagens de '%s' ...", subscription_path)
 
     streaming_pull = subscriber.subscribe(subscription_path, callback=_processar)
+    _subscriber_ready.set()
 
     with subscriber:
         try:
             # Bloqueia indefinidamente até interrupção ou erro.
             streaming_pull.result()
         except KeyboardInterrupt:
+            _subscriber_ready.clear()
             streaming_pull.cancel()
             streaming_pull.result()  # Aguarda cancelamento limpo.
             logger.info("Worker encerrado (KeyboardInterrupt).")
+        except Exception:
+            _subscriber_ready.clear()
+            streaming_pull.cancel()
+            raise
 
 
 if __name__ == "__main__":

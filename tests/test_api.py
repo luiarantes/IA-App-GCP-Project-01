@@ -95,3 +95,12 @@ def test_frontend_na_raiz():
 
     assert resposta.status_code == 200
     assert "BuscaCEP" in resposta.text
+
+
+def test_rota_inexistente_normaliza_cardinalidade_prometheus():
+    resposta = client.get("/rota-inexistente-aleatoria-12345")
+
+    assert resposta.status_code == 404
+    metricas = client.get("/metrics").text
+    assert 'path="__unmatched__"' in metricas
+    assert "/rota-inexistente-aleatoria-12345" not in metricas
