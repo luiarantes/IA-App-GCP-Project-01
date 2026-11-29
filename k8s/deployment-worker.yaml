@@ -24,7 +24,7 @@ spec:
           command: ["python", "-m", "worker.main"]
           env:
             - name: PUBSUB_PROJECT_ID
-              value: "ia-infra-gcp-project-01"
+              value: "PROJECT_ID_PLACEHOLDER"
             - name: PUBSUB_TOPIC_ID
               value: "cep-consultado"
             - name: PUBSUB_SUBSCRIPTION_ID
@@ -35,16 +35,20 @@ spec:
               value: "http://otel-collector.observability:4318/v1/logs"
             - name: PYROSCOPE_SERVER_ADDRESS
               value: "http://pyroscope.observability:4040"
-
-
           resources:
             requests:
-              cpu: "50m"
-              memory: "64Mi"
-            limits:
-              cpu: "200m"
+              cpu: "100m"
               memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
           # Worker expõe /healthz e /readyz na porta 8000 via HTTPServer em thread.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /healthz

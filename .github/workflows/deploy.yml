@@ -6,25 +6,23 @@ on:
   workflow_dispatch:
 
 env:
-  PROJECT_ID: ia-infra-gcp-project-01
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   REGION: us-central1
   CLUSTER_LOCATION: us-central1-a
   AR_REPO: sample-app
   IMAGE: buscacep
   CLUSTER: aiops-gke
   NAMESPACE: apps
-  WIF_PROVIDER: projects/1024364095553/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
-  DEPLOY_SA: apps-deploy@ia-infra-gcp-project-01.iam.gserviceaccount.com
+  WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  DEPLOY_SA: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
 
 jobs:
 
   # --------------------------------------------------------------------------
-  # 1. Testes unitários — rodam offline, sem Docker nem GCP.
-  # Os testes de integração (WireMock) ficam fora do CI por ora: exigem
-  # Docker-in-Docker e aumentam muito o tempo do pipeline.
+  # 1. Testes unitários, lint e checagem de tipos — rodam offline, sem GCP.
   # --------------------------------------------------------------------------
   test:
-    name: Testes unitários
+    name: Lint, tipos e testes unitários
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,8 +37,11 @@ jobs:
       - name: Lint e verificação de estilo com Ruff
         run: ruff check .
 
-      - name: Rodar testes
-        run: pytest tests/test_api.py -v
+      - name: Checagem estática de tipagem com Mypy
+        run: mypy .
+
+      - name: Rodar testes unitários
+        run: pytest -m "not integration" -v
 
   # --------------------------------------------------------------------------
   # 2. Build e push da imagem para o Artifact Registry.
@@ -106,10 +107,11 @@ jobs:
           location: ${{ env.CLUSTER_LOCATION }}
           project_id: ${{ env.PROJECT_ID }}
 
-      - name: Substituir placeholder da imagem
+      - name: Substituir placeholders de imagem e projeto
         run: |
           IMAGE="${{ needs.build-push.outputs.image }}"
           sed -i "s|IMAGE_PLACEHOLDER|${IMAGE}|g" k8s/deployment-api.yaml k8s/deployment-worker.yaml
+          sed -i "s|PROJECT_ID_PLACEHOLDER|${{ env.PROJECT_ID }}|g" k8s/deployment-api.yaml k8s/deployment-worker.yaml k8s/serviceaccount.yaml
 
       - name: Aplicar manifestos
         run: |
