@@ -16,11 +16,20 @@ spec:
         app: buscacep-worker
     spec:
       serviceAccountName: buscacep-ksa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: buscacep-worker
           # Mesma imagem da API — entrypoint diferente via command.
           # IMAGE_PLACEHOLDER é substituído pelo SHA do commit no workflow de deploy.
           image: IMAGE_PLACEHOLDER
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           command: ["python", "-m", "worker.main"]
           env:
             - name: PUBSUB_PROJECT_ID
@@ -42,7 +51,7 @@ spec:
             limits:
               cpu: "250m"
               memory: "256Mi"
-          # Worker expõe /healthz e /readyz na porta 8000 via HTTPServer em thread.
+          # Worker expõe /healthz e /readyz na porta 8000 via ThreadingHTTPServer em thread.
           startupProbe:
             httpGet:
               path: /healthz

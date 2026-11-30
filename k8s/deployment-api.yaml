@@ -16,10 +16,19 @@ spec:
         app: buscacep-api
     spec:
       serviceAccountName: buscacep-ksa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: buscacep-api
           # IMAGE_PLACEHOLDER é substituído pelo SHA do commit no workflow de deploy.
           image: IMAGE_PLACEHOLDER
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             # Porta nomeada — obrigatório para o PodMonitoring referenciar
             # via `port: http` e fazer scrape do /metrics pelo GMP.

@@ -9,8 +9,9 @@ COPY app ./app
 COPY static ./static
 COPY worker ./worker
 
-RUN useradd --create-home appuser
-USER appuser
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
+    && chmod -R a+rX /app
+USER 10001
 
 EXPOSE 8000
 
