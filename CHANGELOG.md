@@ -7,6 +7,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-30
+
 ### Security
 - **containers & k8s**: Padronização do `Dockerfile` com UID numérico não-root (`10001`) e diretórios `/app` somente leitura (`chmod -R a+rX`), combinada a `securityContext` endurecido nos Deployments `buscacep-api` e `buscacep-worker` (`runAsNonRoot: true`, `runAsUser: 10001`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`).
 - **build**: Expansão do `.dockerignore` excluindo `.git`, `notas-privadas`, `wiremock`, `k8s` e caches locais do contexto de build; sanitização de comentários no `.gitignore`.
