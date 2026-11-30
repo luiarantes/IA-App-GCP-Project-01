@@ -18,7 +18,6 @@ import logging
 import os
 import signal
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -259,7 +258,7 @@ def main() -> None:
                     "Tentativa %d/10: Pub/Sub indisponível, aguardando 3s... (%s)",
                     tentativa, exc,
                 )
-                time.sleep(3)
+                shutdown_requested.wait(3.0)
         else:
             raise RuntimeError("Pub/Sub indisponível após 10 tentativas.")
 

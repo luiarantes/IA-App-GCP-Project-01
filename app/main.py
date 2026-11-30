@@ -140,18 +140,24 @@ async def coletar_metricas(request: Request, call_next):
     if request.url.path in _EXCLUDED_METRICS_PATHS:
         return await call_next(request)
 
-    status_code = 500
     inicio = time.perf_counter()
     try:
         resposta = await call_next(request)
-        status_code = resposta.status_code
-        return resposta
-    finally:
+    except Exception as exc:
+        if isinstance(exc, RuntimeError) and str(exc) == "No response returned." and await request.is_disconnected():
+            raise
         rota = request.scope.get("route")
-        # Usa o template da rota (ex: /api/cep/{cep}) ou "__unmatched__" em 404 para evitar explosão de cardinalidade.
         caminho = rota.path if rota else "__unmatched__"
-        HTTP_REQUESTS.labels(request.method, caminho, status_code).inc()
+        HTTP_REQUESTS.labels(request.method, caminho, 500).inc()
         HTTP_LATENCY.labels(request.method, caminho).observe(time.perf_counter() - inicio)
+        raise
+
+    rota = request.scope.get("route")
+    # Usa o template da rota (ex: /api/cep/{cep}) ou "__unmatched__" em 404 para evitar explosão de cardinalidade.
+    caminho = rota.path if rota else "__unmatched__"
+    HTTP_REQUESTS.labels(request.method, caminho, resposta.status_code).inc()
+    HTTP_LATENCY.labels(request.method, caminho).observe(time.perf_counter() - inicio)
+    return resposta
 
 
 class Endereco(BaseModel):
