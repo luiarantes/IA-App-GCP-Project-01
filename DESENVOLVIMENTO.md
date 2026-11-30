@@ -171,9 +171,9 @@ pytest tests/integration/ -v
 Os mapeamentos em `wiremock/mappings/` definem respostas fixas para um
 conjunto de CEPs de teste, incluindo cenários de erro (404, 503).
 
-> **Nota:** os testes de integração não rodam no CI por ora — exigem
-> Docker-in-Docker e aumentam consideravelmente o tempo do pipeline.
-> Rodam localmente antes de abrir PRs com mudanças no cliente ViaCEP.
+> **Nota:** no GitHub Actions, a suíte de integração roda automaticamente
+> no job `integration` de `.github/workflows/ci.yml` usando o Docker nativo
+> do runner `ubuntu-latest`.
 
 ---
 

@@ -5,6 +5,10 @@ name: Deploy BuscaCEP
 on:
   workflow_dispatch:
 
+concurrency:
+  group: deploy-buscacep-gcp
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   REGION: us-central1

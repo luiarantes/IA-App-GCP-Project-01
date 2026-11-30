@@ -4,10 +4,14 @@ A chamada ao ViaCEP é substituída por dublês (monkeypatch) para que os testes
 rodem sem acesso à internet e sem depender do serviço externo.
 """
 
+import asyncio
+
+import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from app import viacep
-from app.main import app
+from app.main import app, coletar_metricas
 
 client = TestClient(app)
 
@@ -107,6 +111,32 @@ def test_excecao_nao_tratada_registra_status_500_em_metricas(monkeypatch):
     assert resposta.status_code == 500
     metricas = client.get("/metrics").text
     assert 'http_requests_total{method="GET",path="/api/cep/{cep}",status="500"}' in metricas
+
+
+def test_cancelled_error_nao_incrementa_status_500():
+    antes = client.get("/metrics").text
+
+    async def _executar():
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/cep/01310-100",
+            "raw_path": b"/api/cep/01310-100",
+            "query_string": b"",
+            "headers": [],
+        }
+        req = Request(scope)
+
+        async def _call_next_cancelado(_request):
+            raise asyncio.CancelledError()
+
+        await coletar_metricas(req, _call_next_cancelado)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_executar())
+
+    depois = client.get("/metrics").text
+    assert antes == depois
 
 
 def test_lifespan_inicializa_e_fecha_cliente_viacep():

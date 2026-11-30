@@ -29,3 +29,20 @@ jobs:
 
       - name: Rodar testes unitários
         run: pytest -m "not integration"
+
+  integration:
+    name: Testes de integração (WireMock)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: pip install -r requirements-dev.txt
+
+      - name: Rodar testes de integração com WireMock
+        run: pytest tests/integration/ -v
