@@ -12,12 +12,15 @@ Execute localmente (com emulador ativo):
     python -m worker.main
 """
 
+import concurrent.futures
 import json
 import logging
 import os
+import signal
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 from opentelemetry import propagate, trace
 from opentelemetry.sdk.resources import Resource
@@ -71,6 +74,7 @@ trace.set_tracer_provider(provider)
 tracer = trace.get_tracer("buscacep-worker")
 
 # Logging OTel
+logger_provider: Any = None
 OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
 if OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
     try:
@@ -207,60 +211,86 @@ class _HealthHandler(BaseHTTPRequestHandler):
         pass  # silencia logs de acesso no stdout
 
 
-def _iniciar_health_server() -> None:
+def _iniciar_health_server() -> ThreadingHTTPServer:
     """Sobe o servidor de health em thread daemon — não bloqueia o worker."""
-    server = HTTPServer(("", _HEALTH_PORT), _HealthHandler)
+    server = ThreadingHTTPServer(("", _HEALTH_PORT), _HealthHandler)
     logger.info("Health server escutando na porta %d", _HEALTH_PORT)
-    server.serve_forever()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def main() -> None:
     # Health server em background — GKE começa a sondar antes do subscriber estar pronto.
-    threading.Thread(target=_iniciar_health_server, daemon=True).start()
+    health_server = _iniciar_health_server()
+    shutdown_requested = threading.Event()
+    active_pull: list[Any] = []
 
-    # Em modo emulador (local), o worker cria tópico + subscription porque o
-    # Terraform não está gerenciando. Em GCP, o Terraform já criou os recursos
-    # e a GSA não tem permissão de criação — pula direto para o consume.
-    subscriber = None
-    subscription_path = None
-    for tentativa in range(1, 11):
-        try:
-            if _MODO_EMULADOR:
-                subscriber, subscription_path = _garantir_recursos()
-            else:
-                from google.cloud.pubsub_v1 import SubscriberClient
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        logger.info("Sinal %s recebido; encerrando worker graciosamente...", signum)
+        shutdown_requested.set()
+        _subscriber_ready.clear()
+        if active_pull:
+            active_pull[0].cancel()
 
-                subscriber = SubscriberClient()
-                subscription_path = subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_ID)
-                logger.info("Modo GCP: usando subscription existente '%s'", subscription_path)
-            break
-        except Exception as exc:
-            logger.warning(
-                "Tentativa %d/10: Pub/Sub indisponível, aguardando 3s... (%s)",
-                tentativa, exc,
-            )
-            time.sleep(3)
-    else:
-        raise RuntimeError("Pub/Sub indisponível após 10 tentativas.")
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
 
-    logger.info("Worker pronto. Consumindo mensagens de '%s' ...", subscription_path)
+    try:
+        # Em modo emulador (local), o worker cria tópico + subscription porque o
+        # Terraform não está gerenciando. Em GCP, o Terraform já criou os recursos
+        # e a GSA não tem permissão de criação — pula direto para o consume.
+        subscriber = None
+        subscription_path = None
+        for tentativa in range(1, 11):
+            if shutdown_requested.is_set():
+                return
+            try:
+                if _MODO_EMULADOR:
+                    subscriber, subscription_path = _garantir_recursos()
+                else:
+                    from google.cloud.pubsub_v1 import SubscriberClient
 
-    streaming_pull = subscriber.subscribe(subscription_path, callback=_processar)
-    _subscriber_ready.set()
+                    subscriber = SubscriberClient()
+                    subscription_path = subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_ID)
+                    logger.info("Modo GCP: usando subscription existente '%s'", subscription_path)
+                break
+            except Exception as exc:
+                logger.warning(
+                    "Tentativa %d/10: Pub/Sub indisponível, aguardando 3s... (%s)",
+                    tentativa, exc,
+                )
+                time.sleep(3)
+        else:
+            raise RuntimeError("Pub/Sub indisponível após 10 tentativas.")
 
-    with subscriber:
-        try:
-            # Bloqueia indefinidamente até interrupção ou erro.
-            streaming_pull.result()
-        except KeyboardInterrupt:
-            _subscriber_ready.clear()
-            streaming_pull.cancel()
-            streaming_pull.result()  # Aguarda cancelamento limpo.
-            logger.info("Worker encerrado (KeyboardInterrupt).")
-        except Exception:
-            _subscriber_ready.clear()
-            streaming_pull.cancel()
-            raise
+        logger.info("Worker pronto. Consumindo mensagens de '%s' ...", subscription_path)
+
+        streaming_pull = subscriber.subscribe(subscription_path, callback=_processar)
+        active_pull.append(streaming_pull)
+        _subscriber_ready.set()
+
+        with subscriber:
+            try:
+                # Bloqueia indefinidamente até interrupção, SIGTERM ou erro.
+                streaming_pull.result()
+            except (KeyboardInterrupt, concurrent.futures.CancelledError):
+                _subscriber_ready.clear()
+                streaming_pull.cancel()
+                logger.info("Worker encerrado de forma graciosa.")
+            except Exception:
+                _subscriber_ready.clear()
+                streaming_pull.cancel()
+                if shutdown_requested.is_set():
+                    logger.info("Worker encerrado após sinal de parada.")
+                else:
+                    raise
+    finally:
+        _subscriber_ready.clear()
+        health_server.shutdown()
+        health_server.server_close()
+        provider.shutdown()
+        if logger_provider is not None:
+            logger_provider.shutdown()
 
 
 if __name__ == "__main__":
