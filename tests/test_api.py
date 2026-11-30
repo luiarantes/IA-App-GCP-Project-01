@@ -114,7 +114,10 @@ def test_excecao_nao_tratada_registra_status_500_em_metricas(monkeypatch):
 
 
 def test_cancelled_error_nao_incrementa_status_500():
-    antes = client.get("/metrics").text
+    def _linhas_http_requests(texto: str) -> list[str]:
+        return [ln for ln in texto.splitlines() if ln.startswith("http_requests_total")]
+
+    antes = _linhas_http_requests(client.get("/metrics").text)
 
     async def _executar():
         scope = {
@@ -135,7 +138,7 @@ def test_cancelled_error_nao_incrementa_status_500():
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(_executar())
 
-    depois = client.get("/metrics").text
+    depois = _linhas_http_requests(client.get("/metrics").text)
     assert antes == depois
 
 
