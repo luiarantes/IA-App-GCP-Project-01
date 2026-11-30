@@ -108,7 +108,7 @@
 
     <p id="erro" class="erro oculto"></p>
 
-    <footer>Dados fornecidos pelo <a href="https://viacep.com.br" target="_blank" rel="noopener">ViaCEP</a></footer>
+    <footer>Dados fornecidos pelo <a href="https://viacep.com.br" target="_blank" rel="noopener noreferrer">ViaCEP</a></footer>
   </main>
 
   <script>
@@ -127,10 +127,18 @@
       evento.preventDefault();
       resultado.classList.add("oculto");
       erro.classList.add("oculto");
+
+      const digitos = campo.value.replace(/\D/g, "");
+      if (digitos.length !== 8) {
+        erro.textContent = "Informe um CEP válido com 8 dígitos (ex: 01310-100).";
+        erro.classList.remove("oculto");
+        return;
+      }
+
       botao.disabled = true;
 
       try {
-        const resposta = await fetch(`/api/cep/${campo.value.replace(/\D/g, "")}`);
+        const resposta = await fetch(`/api/cep/${digitos}`);
         const corpo = await resposta.json();
 
         if (!resposta.ok) {

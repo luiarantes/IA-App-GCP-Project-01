@@ -2,7 +2,9 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
@@ -50,6 +52,7 @@ if ENABLE_CLOUD_TRACE and PROJECT_ID not in ("aiops-local", "buscacep-local", "P
 trace.set_tracer_provider(provider)
 
 # Logging OTel
+logger_provider: Any = None
 OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
 if OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
     try:
@@ -99,10 +102,24 @@ if PYROSCOPE_SERVER_ADDRESS:
 HTTPXClientInstrumentor().instrument()
 
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_EXCLUDED_METRICS_PATHS = frozenset({"/healthz", "/readyz", "/metrics"})
 
-app = FastAPI(title="BuscaCEP", version=APP_VERSION)
+
+@asynccontextmanager
+async def lifespan(_application: FastAPI):
+    await viacep.init_client()
+    try:
+        yield
+    finally:
+        await viacep.close_client()
+        provider.shutdown()
+        if logger_provider is not None:
+            logger_provider.shutdown()
+
+
+app = FastAPI(title="BuscaCEP", version=APP_VERSION, lifespan=lifespan)
 FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz,readyz,metrics")
 
 
@@ -120,14 +137,21 @@ HTTP_LATENCY = Histogram(
 
 @app.middleware("http")
 async def coletar_metricas(request: Request, call_next):
+    if request.url.path in _EXCLUDED_METRICS_PATHS:
+        return await call_next(request)
+
+    status_code = 500
     inicio = time.perf_counter()
-    resposta = await call_next(request)
-    rota = request.scope.get("route")
-    # Usa o template da rota (ex: /api/cep/{cep}) ou "__unmatched__" em 404 para evitar explosão de cardinalidade.
-    caminho = rota.path if rota else "__unmatched__"
-    HTTP_REQUESTS.labels(request.method, caminho, resposta.status_code).inc()
-    HTTP_LATENCY.labels(request.method, caminho).observe(time.perf_counter() - inicio)
-    return resposta
+    try:
+        resposta = await call_next(request)
+        status_code = resposta.status_code
+        return resposta
+    finally:
+        rota = request.scope.get("route")
+        # Usa o template da rota (ex: /api/cep/{cep}) ou "__unmatched__" em 404 para evitar explosão de cardinalidade.
+        caminho = rota.path if rota else "__unmatched__"
+        HTTP_REQUESTS.labels(request.method, caminho, status_code).inc()
+        HTTP_LATENCY.labels(request.method, caminho).observe(time.perf_counter() - inicio)
 
 
 class Endereco(BaseModel):

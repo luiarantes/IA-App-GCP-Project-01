@@ -8,6 +8,7 @@ Se PUBSUB_PROJECT_ID não estiver configurado, todas as chamadas são no-op
 import json
 import logging
 import os
+import threading
 from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
@@ -15,15 +16,19 @@ logger = logging.getLogger(__name__)
 _PROJECT_ID = os.getenv("PUBSUB_PROJECT_ID", "")
 _TOPIC_ID = os.getenv("PUBSUB_TOPIC_ID", "cep-consultado")
 
-# Client criado sob demanda para não bloquear o startup da app.
+# Client criado sob demanda para não bloquear o startup da app (thread-safe).
 _client = None
+_client_lock = threading.Lock()
 
 
 def _get_client():
     global _client
     if _client is None:
-        from google.cloud import pubsub_v1
-        _client = pubsub_v1.PublisherClient()
+        with _client_lock:
+            if _client is None:
+                from google.cloud.pubsub_v1 import PublisherClient
+
+                _client = PublisherClient()
     return _client
 
 
