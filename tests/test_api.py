@@ -82,12 +82,40 @@ def test_readyz():
 
 
 def test_metrics_expoe_formato_prometheus():
+    client.get("/api/cep/123")
     client.get("/healthz")
+    client.get("/readyz")
 
     resposta = client.get("/metrics")
 
     assert resposta.status_code == 200
     assert "http_requests_total" in resposta.text
+    assert 'path="/healthz"' not in resposta.text
+    assert 'path="/readyz"' not in resposta.text
+    assert 'path="/metrics"' not in resposta.text
+
+
+def test_excecao_nao_tratada_registra_status_500_em_metricas(monkeypatch):
+    async def consultar_falha(_cep):
+        raise RuntimeError("falha inesperada")
+
+    monkeypatch.setattr(viacep, "consultar", consultar_falha)
+
+    with TestClient(app, raise_server_exceptions=False) as client_500:
+        resposta = client_500.get("/api/cep/01310-100")
+
+    assert resposta.status_code == 500
+    metricas = client.get("/metrics").text
+    assert 'http_requests_total{method="GET",path="/api/cep/{cep}",status="500"}' in metricas
+
+
+def test_lifespan_inicializa_e_fecha_cliente_viacep():
+    assert viacep._client is None
+    with TestClient(app) as tc:
+        assert viacep._client is not None
+        resp = tc.get("/healthz")
+        assert resp.status_code == 200
+    assert viacep._client is None
 
 
 def test_frontend_na_raiz():

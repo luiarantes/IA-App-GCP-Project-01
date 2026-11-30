@@ -44,19 +44,22 @@ consome esses recursos via variáveis de ambiente e Workload Identity.
 ├── worker/
 │   └── main.py          # consumidor Pub/Sub + health server HTTP em thread
 ├── tests/
-│   ├── test_api.py                     # testes unitários (sem rede)
-│   └── test_integracao_wiremock.py     # testes de integração via WireMock
-├── wiremock/                           # mapeamentos WireMock para CEPs de teste
+│   ├── test_api.py                         # testes unitários da API (sem rede)
+│   ├── test_worker.py                      # testes unitários do worker (ack/nack/probes)
+│   ├── test_publisher.py                   # testes unitários do publisher Pub/Sub
+│   └── integration/
+│       └── test_viacep_client.py           # testes de integração via WireMock
+├── wiremock/                               # mapeamentos WireMock para CEPs de teste
 │   └── mappings/
 ├── docker/
-│   └── pubsub-emulator/                # Dockerfile do emulador Pub/Sub local
+│   └── pubsub-emulator/                    # Dockerfile do emulador Pub/Sub local
 ├── k8s/
-│   ├── deployment-api.yaml     # Deployment da API
-│   ├── deployment-worker.yaml  # Deployment do worker
-│   ├── service.yaml            # LoadBalancer (porta 80 → 8000)
-│   ├── hpa.yaml                # HPA: CPU 70%, min 1, max 3 réplicas
-│   ├── serviceaccount.yaml     # KSA com anotação de Workload Identity
-│   └── podmonitoring.yaml      # CRD GMP: scrape /metrics a cada 30s
+│   ├── deployment-api.yaml                 # Deployment da API (namespace apps)
+│   ├── deployment-worker.yaml              # Deployment do worker (namespace apps)
+│   ├── service.yaml                        # LoadBalancer (porta 80 → 8000)
+│   ├── hpa.yaml                            # HPA: CPU 80% com amortecimento, min 1, max 3
+│   ├── serviceaccount.yaml                 # KSA com anotação de Workload Identity
+│   └── podmonitoring.yaml                  # CRD GMP: scrape /metrics a cada 30s
 ├── static/
 │   └── index.html              # frontend mínimo de consulta de CEP
 ├── docker-compose.yml          # stack local completo: api + worker + emulador
@@ -147,12 +150,14 @@ pip install -r requirements-dev.txt
 ```
 
 ```bash
-pytest tests/test_api.py -v
+pytest -m "not integration" -v
 ```
 
 Cenários cobertos: CEP válido, CEP com formato inválido (400), CEP
-inexistente (404), upstream indisponível (502), `/healthz`, `/readyz`,
-endpoint `/metrics` em formato Prometheus, frontend na raiz.
+inexistente (404), upstream indisponível (502), captura de erro 500 e
+exclusão de probes em `/metrics`, ciclo de vida `lifespan` do pool HTTP,
+`/healthz`, `/readyz`, frontend na raiz, worker (`ack`/`nack`/probes) e
+publicador Pub/Sub (no-op, payload e thread-safety).
 
 ### Integração com WireMock
 
@@ -160,16 +165,7 @@ Os testes de integração fazem requisições HTTP reais contra um servidor
 WireMock que simula o ViaCEP. Requerem Docker:
 
 ```bash
-docker run -d --name wiremock -p 9090:8080 \
-  -v $(pwd)/wiremock:/home/wiremock wiremockcloud/wiremock:latest
-```
-
-```bash
-VIACEP_BASE_URL=http://localhost:9090 pytest tests/test_integracao_wiremock.py -v
-```
-
-```bash
-docker stop wiremock && docker rm wiremock
+pytest tests/integration/ -v
 ```
 
 Os mapeamentos em `wiremock/mappings/` definem respostas fixas para um
@@ -187,16 +183,17 @@ conjunto de CEPs de teste, incluindo cenários de erro (404, 503).
 
 O pipeline tem três jobs encadeados:
 
-**1. `test`** — roda `pytest tests/test_api.py` no runner. Sem Docker,
+**1. `test`** — roda `ruff check .`, `mypy .` e `pytest -m "not integration"` no runner. Sem Docker,
 sem GCP. Falha aqui bloqueia tudo.
 
-**2. `build-push`** — autentica no GCP via Workload Identity Federation,
+**2. `build-push`** — autentica no GCP via Workload Identity Federation (usando
+GitHub Secrets `GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER` e `GCP_DEPLOY_SERVICE_ACCOUNT`),
 builda a imagem Docker com o SHA do commit como tag e faz push para o
-Artifact Registry (`us-central1-docker.pkg.dev/ia-infra-gcp-project-01/sample-app/buscacep`).
+Artifact Registry (`us-central1-docker.pkg.dev/<GCP_PROJECT_ID>/sample-app/buscacep`).
 
-**3. `deploy`** — obtém credenciais do GKE, substitui `IMAGE_PLACEHOLDER`
-pelo endereço completo da imagem nos dois Deployments via `sed`, aplica
-`kubectl apply -f k8s/` e aguarda rollout de API e worker (timeout: 5m).
+**3. `deploy`** — obtém credenciais do GKE, substitui `IMAGE_PLACEHOLDER` e
+`PROJECT_ID_PLACEHOLDER` nos manifestos via `sed`, aplica `kubectl apply -f k8s/`
+no namespace `apps` e aguarda rollout de API e worker (timeout: 5m).
 
 O workflow é **idempotente**: cria recursos novos na primeira vez e
 atualiza nas seguintes. O `kubectl apply` aplica todos os arquivos em
@@ -204,8 +201,8 @@ atualiza nas seguintes. O `kubectl apply` aplica todos os arquivos em
 
 ### Acionar manualmente
 
-O workflow dispara automaticamente em push para `main`. Para acionar
-sem commit:
+Por design FinOps (cluster GKE efêmero), o workflow opera exclusivamente sob
+demanda via `workflow_dispatch` (não dispara automaticamente em push para `main`):
 
 ```bash
 gh workflow run deploy.yml --ref main --repo luiarantes/IA-App-GCP-Project-01
@@ -214,7 +211,7 @@ gh workflow run deploy.yml --ref main --repo luiarantes/IA-App-GCP-Project-01
 ### Verificar IP externo após deploy
 
 ```bash
-kubectl get svc buscacep-api -n default
+kubectl get svc buscacep-api -n apps
 ```
 
 O campo `EXTERNAL-IP` leva alguns segundos para ser atribuído pelo GKE
@@ -226,38 +223,40 @@ na primeira vez. O workflow já faz esse poll e exibe o IP no log.
 
 ### `serviceaccount.yaml`
 
-Cria a Kubernetes Service Account (KSA) `buscacep-ksa` com a anotação
+Cria a Kubernetes Service Account (KSA) `buscacep-ksa` no namespace `apps` com a anotação
 de Workload Identity que a vincula à GSA `buscacep-workload` do GCP.
 O binding KSA → GSA é criado pelo Terraform no repo de infra — a
 anotação aqui é o lado Kubernetes da federação.
 
 ### `deployment-api.yaml`
 
-Deployment da API FastAPI. Pontos importantes:
+Deployment da API FastAPI no namespace `apps`. Pontos importantes:
 
 - `image: IMAGE_PLACEHOLDER` — substituído pelo SHA do commit no workflow.
 - `ports[0].name: http` — nome obrigatório para o `PodMonitoring`
   referenciar a porta via `port: http`.
+- `securityContext`: execução não-root (UID `10001`), `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`.
 - Resources: 100m/128Mi requests, 500m/256Mi limits.
-- Probes: `/healthz` (liveness, a partir de 10s) e `/readyz` (readiness,
-  a partir de 5s).
+- Probes: `startupProbe` (`/healthz`), `livenessProbe` (`/healthz`) e `readinessProbe` (`/readyz`).
 
 ### `deployment-worker.yaml`
 
 Mesmo Dockerfile da API, entrypoint diferente (`python -m worker.main`).
-Resources: 50m/64Mi requests, 200m/128Mi limits. O worker tem um
-servidor HTTP mínimo em thread para as probes do GKE.
+Resources: 100m/128Mi requests, 250m/256Mi limits. Executa sob o mesmo
+`securityContext` não-root (UID `10001`) e expõe um `ThreadingHTTPServer`
+em thread daemon para as probes `/healthz` e `/readyz` do GKE.
 
 ### `service.yaml`
 
 LoadBalancer que expõe a API externamente na porta 80 (→ 8000 no pod).
-O IP externo é alocado pelo GKE — use `kubectl get svc` para obtê-lo.
+O IP externo é alocado pelo GKE — use `kubectl get svc -n apps` para obtê-lo.
 
 ### `hpa.yaml`
 
 HorizontalPodAutoscaler somente para a API (não faz sentido escalar o
 worker horizontalmente para este volume). Escala entre 1 e 3 réplicas
-quando CPU média supera 70%.
+quando CPU média supera 80%, com política de amortecimento (`behavior`:
+`stabilizationWindowSeconds: 60` no scale-up e `300` no scale-down).
 
 > **Atenção:** se a HPA escalar durante um teste de carga e um novo
 > deploy rodar logo em seguida, o rollout pode demorar mais que o

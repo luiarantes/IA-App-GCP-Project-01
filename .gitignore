@@ -9,8 +9,7 @@ notas-privadas/
 .env
 .env.*
 
-# Contexto pra sessoes de IA (Antigravity / Claude Code) - mesma logica do
-# notas-privadas/, nunca vai pro repo publico
+# Arquivos locais de contexto e configuracao de ambiente (fora do repositorio publico)
 CLAUDE.md
 GEMINI.md
 AGENTS.md

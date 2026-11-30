@@ -7,6 +7,21 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Security
+- **containers & k8s**: Padronização do `Dockerfile` com UID numérico não-root (`10001`) e diretórios `/app` somente leitura (`chmod -R a+rX`), combinada a `securityContext` endurecido nos Deployments `buscacep-api` e `buscacep-worker` (`runAsNonRoot: true`, `runAsUser: 10001`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`).
+- **build**: Expansão do `.dockerignore` excluindo `.git`, `notas-privadas`, `wiremock`, `k8s` e caches locais do contexto de build; sanitização de comentários no `.gitignore`.
+
+### Fixed
+- **observability**: Correção no middleware `coletar_metricas` (`app/main.py`) para capturar exceções não tratadas com bloco `try/finally` e contabilizar corretamente `status="500"` em `http_requests_total` e `http_request_duration_seconds`, excluindo rotas internas de infraestrutura (`/healthz`, `/readyz`, `/metrics`) da métrica de tráfego de aplicação.
+- **viacep**: Reuso de pool de conexões persistentes (`httpx.AsyncClient`) inicializado e encerrado via FastAPI `lifespan` (`app/viacep.py` e `app/main.py`), eliminando handshakes TCP/TLS a cada consulta.
+- **publisher**: Proteção da inicialização lazy de `PublisherClient` em `app/publisher.py` com `threading.Lock` (double-checked locking) evitando race conditions em requisições concorrentes.
+- **worker**: Substituição de `HTTPServer` por `ThreadingHTTPServer` e tratamento gracioso de `SIGTERM`/`SIGINT` com cancelamento do stream Pub/Sub, desligamento do health server e flush dos provedores OpenTelemetry (`worker/main.py`).
+- **frontend**: Validação de 8 dígitos antes do `fetch` em `static/index.html`, evitando requisições vazias com erro genérico `404 Not Found`.
+- **tests**: Fechamento explícito do `HTTPError` em `tests/test_worker.py` (eliminando `ResourceWarning`), alinhamento de `pyproject.toml` para Python 3.12 (`py312` / `3.12`) e atualização de `DESENVOLVIMENTO.md`.
+
+### Added
+- **tests**: Cobertura de testes para registro de erros 500, exclusão de rotas de probe nas métricas, ciclo de vida `lifespan` do cliente HTTP (`tests/test_api.py`) e nova suíte dedicada `tests/test_publisher.py` (no-op, payload JSON e inicialização thread-safe).
+
 ## [1.0.0] - 2026-11-28
 
 ### Security

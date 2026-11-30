@@ -2,7 +2,7 @@
 
 import json
 import threading
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -53,7 +53,7 @@ def test_processar_mensagem_invalida_faz_nack_para_dlq() -> None:
 
 def test_health_e_readiness_probes_do_worker() -> None:
     worker_main._subscriber_ready.clear()
-    server = HTTPServer(("127.0.0.1", 0), worker_main._HealthHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), worker_main._HealthHandler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -65,7 +65,10 @@ def test_health_e_readiness_probes_do_worker() -> None:
             urlopen(f"http://127.0.0.1:{port}/readyz", timeout=2)
             raise AssertionError("Esperava 503 antes de _subscriber_ready ser ativado")
         except HTTPError as err:
-            assert err.code == 503
+            try:
+                assert err.code == 503
+            finally:
+                err.close()
 
         worker_main._subscriber_ready.set()
         with urlopen(f"http://127.0.0.1:{port}/readyz", timeout=2) as resp:
